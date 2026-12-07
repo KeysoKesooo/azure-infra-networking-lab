@@ -1,0 +1,21 @@
+# Terraform
+.terraform/
+*.tfstate
+*.tfstate.*
+*.tfvars
+!*.tfvars.example
+*.tfplan
+crash.log
+crash.*.log
+
+# Keys and secrets
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+
+# IDE / OS
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db

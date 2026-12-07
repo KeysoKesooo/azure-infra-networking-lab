@@ -1,0 +1,96 @@
+#cloud-config
+# Public web tier: nginx serves a status page and reverse-proxies /api/ to the private app tier.
+package_update: true
+packages:
+  - nginx
+
+write_files:
+  - path: /etc/nginx/sites-available/default
+    defer: true
+    content: |
+      server {
+          listen 80 default_server;
+          listen [::]:80 default_server;
+          server_name _;
+          root /var/www/html;
+          index index.html;
+          server_tokens off;
+          add_header X-Served-By $hostname always;
+
+          location / {
+              try_files $uri $uri/ =404;
+          }
+
+          # Only this subnet may reach the app tier (NSG rule Allow-API-From-Web-Tier)
+          location /api/ {
+              proxy_pass http://${app_private_ip}:8080/;
+              proxy_set_header Host $host;
+              proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+              proxy_connect_timeout 3s;
+              proxy_read_timeout 10s;
+          }
+
+          location = /healthz {
+              access_log off;
+              return 200 "ok\n";
+          }
+      }
+
+  - path: /var/www/html/index.html
+    defer: true
+    content: |
+      <!DOCTYPE html>
+      <html lang="en">
+      <head>
+        <meta charset="utf-8">
+        <meta name="viewport" content="width=device-width, initial-scale=1">
+        <title>Azure Infrastructure &amp; Networking Lab</title>
+        <style>
+          body { margin: 0; padding: 2rem 1rem; font-family: system-ui, -apple-system, "Segoe UI", sans-serif; background: #0b1f3a; color: #e8eef7; }
+          main { max-width: 780px; margin: 0 auto; }
+          h1 { margin: 0 0 .5rem; }
+          .muted { color: #9fb3cc; line-height: 1.5; }
+          .flow { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; margin: 1.5rem 0; }
+          .hop { background: #12335f; border: 1px solid #2b5a94; border-radius: 8px; padding: .45rem .75rem; font-size: .9rem; }
+          .arrow { color: #4ea1ff; }
+          pre { background: #061426; border: 1px solid #2b5a94; border-radius: 8px; padding: 1rem; overflow-x: auto; }
+          .ok { color: #3ddc97; }
+          .bad { color: #ff6b6b; }
+        </style>
+      </head>
+      <body>
+      <main>
+        <h1>Azure Infrastructure &amp; Networking Lab</h1>
+        <p class="muted">
+          This page is served by the <strong>web tier</strong> in the public subnet. The JSON below is fetched
+          from the <strong>app tier</strong> in the private subnet, which only accepts port 8080 from this subnet.
+          <code>egressPublicIp</code> should equal the hub NVA's public IP: proof that private-subnet egress is
+          forced through the hub by the route table.
+        </p>
+        <div class="flow">
+          <span class="hop">Internet</span><span class="arrow">&rarr;</span>
+          <span class="hop">NSG: HTTP 80</span><span class="arrow">&rarr;</span>
+          <span class="hop">nginx &middot; snet-web</span><span class="arrow">&rarr;</span>
+          <span class="hop">NSG: 8080 from web tier only</span><span class="arrow">&rarr;</span>
+          <span class="hop">API &middot; snet-app (private)</span>
+        </div>
+        <h2>App tier response <span id="status"></span></h2>
+        <pre id="app">Loading...</pre>
+      </main>
+      <script>
+        fetch('/api/', { cache: 'no-store' })
+          .then(function (r) { if (!r.ok) { throw new Error('HTTP ' + r.status); } return r.json(); })
+          .then(function (d) {
+            document.getElementById('app').textContent = JSON.stringify(d, null, 2);
+            document.getElementById('status').innerHTML = '<span class="ok">&#10003; reachable</span>';
+          })
+          .catch(function (e) {
+            document.getElementById('app').textContent = 'App tier unreachable: ' + e.message;
+            document.getElementById('status').innerHTML = '<span class="bad">&#10007; unreachable</span>';
+          });
+      </script>
+      </body>
+      </html>
+
+runcmd:
+  - systemctl reload nginx || systemctl restart nginx

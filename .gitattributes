@@ -1,0 +1,5 @@
+# LF everywhere - cloud-init and shell scripts break with Windows CRLF line endings
+* text=auto eol=lf
+
+*.png binary
+*.jpg binary

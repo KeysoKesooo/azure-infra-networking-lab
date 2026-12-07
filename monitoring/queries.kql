@@ -1,0 +1,67 @@
+// Handy Log Analytics queries for the lab workspace (Portal: Log Analytics workspace > Logs).
+// Data appears ~5-10 minutes after deployment.
+
+// ---------------------------------------------------------------------------
+// 1. Agent health: when did each VM last report in?
+// ---------------------------------------------------------------------------
+Heartbeat
+| summarize LastSeen = max(TimeGenerated) by Computer, OSType, Version
+| order by LastSeen desc
+
+// ---------------------------------------------------------------------------
+// 2. CPU per VM (Azure Monitor Agent performance counters)
+// ---------------------------------------------------------------------------
+Perf
+| where ObjectName == "Processor" and CounterName == "% Processor Time" and InstanceName == "_Total"
+| summarize AvgCpu = avg(CounterValue) by Computer, bin(TimeGenerated, 5m)
+| render timechart
+
+// ---------------------------------------------------------------------------
+// 3. Memory used % per VM
+// ---------------------------------------------------------------------------
+Perf
+| where ObjectName == "Memory" and CounterName == "% Used Memory"
+| summarize AvgUsedMemory = avg(CounterValue) by Computer, bin(TimeGenerated, 5m)
+| render timechart
+
+// ---------------------------------------------------------------------------
+// 4. Disk space used % per mount point
+// ---------------------------------------------------------------------------
+Perf
+| where ObjectName == "Logical Disk" and CounterName == "% Used Space"
+| summarize UsedPct = max(CounterValue) by Computer, InstanceName
+| order by UsedPct desc
+
+// ---------------------------------------------------------------------------
+// 5. Failed SSH logins (same logic as the alert rule)
+// ---------------------------------------------------------------------------
+Syslog
+| where Facility in ("auth", "authpriv")
+| where SyslogMessage has_any ("Failed password", "Invalid user", "authentication failure")
+| project TimeGenerated, Computer, SyslogMessage
+| order by TimeGenerated desc
+
+// ---------------------------------------------------------------------------
+// 6. NSG rule hit counters - which rules are allowing / blocking traffic
+// ---------------------------------------------------------------------------
+AzureDiagnostics
+| where Category == "NetworkSecurityGroupRuleCounter"
+| summarize Hits = sum(matchedConnections_d) by NSG = Resource, Rule = ruleName_s, Direction = direction_s, Action = type_s
+| order by Hits desc
+
+// ---------------------------------------------------------------------------
+// 7. Storage access audit - heartbeat writes should show AuthenticationType = OAuth
+//    (managed identity) and come from the private subnet, never via account keys
+// ---------------------------------------------------------------------------
+StorageBlobLogs
+| where OperationName == "PutBlob"
+| project TimeGenerated, AuthenticationType, CallerIpAddress, Uri, StatusCode
+| order by TimeGenerated desc
+
+// ---------------------------------------------------------------------------
+// 8. Denied storage requests (firewall or RBAC)
+// ---------------------------------------------------------------------------
+StorageBlobLogs
+| where StatusCode in (403)
+| project TimeGenerated, OperationName, AuthenticationType, CallerIpAddress, StatusText, Uri
+| order by TimeGenerated desc

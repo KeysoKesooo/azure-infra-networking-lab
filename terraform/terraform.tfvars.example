@@ -1,0 +1,26 @@
+# Copy to terraform.tfvars and fill in. terraform.tfvars is git-ignored.
+
+# az account show --query id -o tsv
+subscription_id = "00000000-0000-0000-0000-000000000000"
+
+location = "southeastasia"
+prefix   = "netlab"
+
+# Your public IPv4 (no /32): curl https://api.ipify.org
+admin_ip = "203.0.113.10"
+
+# Receives Azure Monitor alerts and budget notifications
+alert_email = "you@example.com"
+
+ssh_public_key_path = "~/.ssh/id_rsa.pub"
+
+# Governance & cost
+owner          = "cloud-team"
+cost_center    = "it-lab"
+monthly_budget = 20
+
+# Optional RBAC: Entra ID object IDs of users or groups
+# az ad group show --group "Lab Network Admins" --query id -o tsv
+network_admin_principal_ids = []
+vm_operator_principal_ids   = []
+reader_principal_ids        = []

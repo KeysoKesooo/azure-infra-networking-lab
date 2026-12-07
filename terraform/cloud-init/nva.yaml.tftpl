@@ -1,0 +1,50 @@
+#cloud-config
+# Hub jumpbox + egress NVA.
+# The app subnet's route table sends 0.0.0.0/0 here; this VM forwards that traffic and
+# SNATs it to the internet. Only traffic that originates in the private subnet is forwarded.
+write_files:
+  - path: /etc/sysctl.d/99-nva-ip-forward.conf
+    content: |
+      net.ipv4.ip_forward = 1
+
+  - path: /usr/local/sbin/nva-nat.sh
+    permissions: "0755"
+    content: |
+      #!/bin/bash
+      # Idempotent - runs on every boot via nva-nat.service
+      set -euo pipefail
+      PRIVATE_CIDR="${private_subnet_cidr}"
+      IFACE=$(ip -4 route show default | awk '{print $5; exit}')
+
+      ensure() {
+        local table=$1 chain=$2
+        shift 2
+        iptables -t "$table" -C "$chain" "$@" 2>/dev/null || iptables -t "$table" -A "$chain" "$@"
+      }
+
+      sysctl -q -w net.ipv4.ip_forward=1
+      ensure nat POSTROUTING -s "$PRIVATE_CIDR" -o "$IFACE" -j MASQUERADE
+      ensure filter FORWARD -s "$PRIVATE_CIDR" -o "$IFACE" -j ACCEPT
+      ensure filter FORWARD -d "$PRIVATE_CIDR" -m conntrack --ctstate RELATED,ESTABLISHED -j ACCEPT
+      iptables -P FORWARD DROP
+      echo "NVA ready: forwarding $PRIVATE_CIDR to the internet via $IFACE"
+
+  - path: /etc/systemd/system/nva-nat.service
+    content: |
+      [Unit]
+      Description=Egress NAT for the private app subnet
+      After=network-online.target
+      Wants=network-online.target
+
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/sbin/nva-nat.sh
+      RemainAfterExit=yes
+
+      [Install]
+      WantedBy=multi-user.target
+
+runcmd:
+  - sysctl --system
+  - systemctl daemon-reload
+  - systemctl enable --now nva-nat.service
